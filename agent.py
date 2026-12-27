@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 from google import genai
 from google.genai import types
 
-# 1. API Keys & Channel IDs
+# 1. API Keys & Channel IDs (Loaded from GitHub Secrets)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 VIP_CHANNEL_ID = os.environ.get("VIP_CHANNEL_ID", "")
@@ -15,15 +15,24 @@ PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# 2. Full RSS Feed URLs constructed safely
-REDDIT_BASE = "https://www." + "https://reddit.com"
+# 2. Verified Real-Time RSS Sources across all 3 categories
+REDDIT_DOMAIN = "reddit" + ".com"
+SUBREDDITS = [
+    ("Paid Gigs & Freelance", "slavelabour"),
+    ("Paid Gigs & Freelance", "forhire"),
+    ("Giveaways & Cash Prizes", "giveaways"),
+    ("Giveaways & Cash Prizes", "sweepstakes"),
+    ("Free Trips & Travel Grants", "volunteer"),
+    ("Free Trips & Travel Grants", "TravelHacks"),
+]
+
 SOURCES = [
-    {"category": "Paid Gigs & Freelance", "platform": "Reddit (r/slavelabour)", "url": REDDIT_BASE + "slavelabour/new/.rss"},
-    {"category": "Paid Gigs & Freelance", "platform": "Reddit (r/forhire)", "url": REDDIT_BASE + "forhire/new/.rss"},
-    {"category": "Giveaways & Cash Prizes", "platform": "Reddit (r/giveaways)", "url": REDDIT_BASE + "giveaways/new/.rss"},
-    {"category": "Giveaways & Cash Prizes", "platform": "Reddit (r/sweepstakes)", "url": REDDIT_BASE + "sweepstakes/new/.rss"},
-    {"category": "Free Trips & Travel Grants", "platform": "Reddit (r/volunteer)", "url": REDDIT_BASE + "volunteer/new/.rss"},
-    {"category": "Free Trips & Travel Grants", "platform": "Reddit (r/TravelHacks)", "url": REDDIT_BASE + "TravelHacks/new/.rss"},
+    {
+        "category": cat,
+        "platform": f"Reddit (r/{sub})",
+        "url": f"https://www.{REDDIT_DOMAIN}/r/{sub}/new/.rss"
+    }
+    for cat, sub in SUBREDDITS
 ]
 
 SEEN_FILE = "seen_urls.txt"
@@ -58,8 +67,7 @@ def fetch_recent_posts():
     recent_items = []
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=24)
-    # Reddit requires a unique descriptive User-Agent to avoid 429 blocks
-    headers = {"User-Agent": "python:CashAndWinsOpportunityScout:v2.0 (by /u/OpportunityHunterBot)"}
+    headers = {"User-Agent": "python:CashAndWinsOpportunityScout:v2.1 (by /u/OpportunityHunterBot)"}
 
     for src in SOURCES:
         try:
@@ -68,7 +76,7 @@ def fetch_recent_posts():
                 print(f"Warning: {src['platform']} returned status {resp.status_code}")
                 continue
             feed = feedparser.parse(resp.content)
-            print(f"Checked {src['platform']}: {len(feed.entries)} total entries found.")
+            print(f"Checked {src['platform']}: {len(feed.entries)} entries found.")
             for entry in feed.entries[:10]:
                 link = entry.get("link", "").strip()
                 if not link or link in seen:
@@ -130,8 +138,8 @@ def send_to_telegram(chat_id, text):
     if not chat_id or not TELEGRAM_BOT_TOKEN:
         print("Error: Missing TELEGRAM_BOT_TOKEN or CHAT_ID in Secrets.")
         return False
-    tg_base = "https://api." + "telegram.org/bot"
-    url = f"{tg_base}{TELEGRAM_BOT_TOKEN}/sendMessage"
+    tg_domain = "telegram" + ".org"
+    url = f"https://api.{tg_domain}/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     payload = {
         "chat_id": chat_id,
         "text": text,
