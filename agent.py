@@ -16,8 +16,12 @@ PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# Latest recommended model for fast, free-tier automated agents
-MODEL_ID = "gemini-3.5-flash-lite"
+# Fallback list of models to bypass temporary 503 high-demand spikes
+MODELS_FALLBACK = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash-lite",
+]
 
 # 2. Cloud-Friendly Real-Time RSS Sources (Last 24h)
 def build_gnews_rss(query):
@@ -26,13 +30,10 @@ def build_gnews_rss(query):
     return f"https://{domain}/rss/search?q={encoded}&hl=en-US&gl=US&ceid=US:en"
 
 SOURCES = [
-    # Paid Gigs & Freelance Tasks
     {"category": "Paid Gigs & Freelance", "platform": "Global Freelance Radar", "url": build_gnews_rss('"hiring" OR "paid gig" OR "freelance task" remote')},
     {"category": "Paid Gigs & Freelance", "platform": "Remote Work & Tasks", "url": build_gnews_rss('"looking to hire" OR "quick task" payment paypal OR crypto')},
-    # Giveaways & Cash Prizes
     {"category": "Giveaways & Cash Prizes", "platform": "Global Giveaways", "url": build_gnews_rss('"giveaway" OR "sweepstakes" win cash prize enter')},
     {"category": "Giveaways & Cash Prizes", "platform": "Contests & Rewards", "url": build_gnews_rss('"win a" OR "cash prize" contest free entry')},
-    # Free Trips & Travel Grants
     {"category": "Free Trips & Travel Grants", "platform": "Travel Grants & Contests", "url": build_gnews_rss('"win a free trip" OR "all expenses paid trip" OR "travel grant"')},
     {"category": "Free Trips & Travel Grants", "platform": "Funded Volunteering & Youth Programs", "url": build_gnews_rss('"fully funded" conference OR exchange program OR volunteer travel')},
 ]
@@ -100,7 +101,7 @@ def fetch_recent_posts():
                     "summary": entry.get("summary", "")[:1000],
                     "link": link
                 })
-            time.sleep(1)
+            time.sleep(2)
         except Exception as e:
             print(f"Error fetching {src['platform']}: {e}")
 
@@ -127,21 +128,30 @@ def evaluate_opportunity(item):
         "telegram_post": "Formatted English post text"
     }}
     """
-    try:
-        response = client.models.generate_content(
-            model=MODEL_ID,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.2
+    for model_name in MODELS_FALLBACK:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.2
+                )
             )
-        )
-        data = json.loads(response.text)
-        data["evaluated_ok"] = True
-        return data
-    except Exception as e:
-        print(f"AI evaluation error: {e}")
-        return {"score": 0, "is_valid": False, "telegram_post": "", "evaluated_ok": False}
+            data = json.loads(response.text)
+            data["evaluated_ok"] = True
+            print(f"Evaluated using {model_name} (Score: {data.get('score')})")
+            return data
+        except Exception as e:
+            err_msg = str(e)
+            if "503" in err_msg or "UNAVAILABLE" in err_msg or "429" in err_msg:
+                print(f"Model {model_name} busy, switching to next model...")
+                time.sleep(2)
+                continue
+            print(f"AI error on {model_name}: {e}")
+            break
+
+    return {"score": 0, "is_valid": False, "telegram_post": "", "evaluated_ok": False}
 
 def send_to_telegram(chat_id, text):
     if not chat_id or not TELEGRAM_BOT_TOKEN:
@@ -189,7 +199,7 @@ def run_agent():
     print("1. Checking delayed queue for Public channel...")
     process_public_queue()
 
-    print(f"2. Scanning for new opportunities using {MODEL_ID}...")
+    print("2. Scanning for new opportunities with automatic model fallback...")
     items = fetch_recent_posts()
     print(f"Found {len(items)} new posts to evaluate.")
 
@@ -198,7 +208,6 @@ def run_agent():
     for item in items:
         result = evaluate_opportunity(item)
 
-        # Save URL only if AI successfully evaluated it
         if result.get("evaluated_ok"):
             save_seen_url(item["link"])
 
