@@ -16,8 +16,10 @@ PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# 2. Cloud-Friendly Real-Time RSS Sources (Google News RSS + Direct Feeds)
-# Using Google News RSS with "when:1d" guarantees fresh opportunities from the last 24h without IP blocks
+# Latest recommended model for fast, free-tier automated agents
+MODEL_ID = "gemini-3.5-flash-lite"
+
+# 2. Cloud-Friendly Real-Time RSS Sources (Last 24h)
 def build_gnews_rss(query):
     encoded = urllib.parse.quote(f"{query} when:1d")
     domain = "news.google" + ".com"
@@ -127,17 +129,19 @@ def evaluate_opportunity(item):
     """
     try:
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=MODEL_ID,
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.2
             )
         )
-        return json.loads(response.text)
+        data = json.loads(response.text)
+        data["evaluated_ok"] = True
+        return data
     except Exception as e:
         print(f"AI evaluation error: {e}")
-        return {"score": 0, "is_valid": False, "telegram_post": ""}
+        return {"score": 0, "is_valid": False, "telegram_post": "", "evaluated_ok": False}
 
 def send_to_telegram(chat_id, text):
     if not chat_id or not TELEGRAM_BOT_TOKEN:
@@ -185,15 +189,18 @@ def run_agent():
     print("1. Checking delayed queue for Public channel...")
     process_public_queue()
 
-    print("2. Scanning for new opportunities in the last 24 hours...")
+    print(f"2. Scanning for new opportunities using {MODEL_ID}...")
     items = fetch_recent_posts()
     print(f"Found {len(items)} new posts to evaluate.")
 
     queue = load_queue()
 
     for item in items:
-        save_seen_url(item["link"])
         result = evaluate_opportunity(item)
+
+        # Save URL only if AI successfully evaluated it
+        if result.get("evaluated_ok"):
+            save_seen_url(item["link"])
 
         if result.get("is_valid") and result.get("score", 0) >= 6:
             message = (
