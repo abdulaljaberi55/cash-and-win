@@ -1,6 +1,7 @@
 import os
 import time
 import json
+import urllib.parse
 import requests
 import feedparser
 from datetime import datetime, timezone, timedelta
@@ -15,24 +16,23 @@ PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# 2. Verified Real-Time RSS Sources across all 3 categories
-REDDIT_DOMAIN = "reddit" + ".com"
-SUBREDDITS = [
-    ("Paid Gigs & Freelance", "slavelabour"),
-    ("Paid Gigs & Freelance", "forhire"),
-    ("Giveaways & Cash Prizes", "giveaways"),
-    ("Giveaways & Cash Prizes", "sweepstakes"),
-    ("Free Trips & Travel Grants", "volunteer"),
-    ("Free Trips & Travel Grants", "TravelHacks"),
-]
+# 2. Cloud-Friendly Real-Time RSS Sources (Google News RSS + Direct Feeds)
+# Using Google News RSS with "when:1d" guarantees fresh opportunities from the last 24h without IP blocks
+def build_gnews_rss(query):
+    encoded = urllib.parse.quote(f"{query} when:1d")
+    domain = "news.google" + ".com"
+    return f"https://{domain}/rss/search?q={encoded}&hl=en-US&gl=US&ceid=US:en"
 
 SOURCES = [
-    {
-        "category": cat,
-        "platform": f"Reddit (r/{sub})",
-        "url": f"https://www.{REDDIT_DOMAIN}/r/{sub}/new/.rss"
-    }
-    for cat, sub in SUBREDDITS
+    # Paid Gigs & Freelance Tasks
+    {"category": "Paid Gigs & Freelance", "platform": "Global Freelance Radar", "url": build_gnews_rss('"hiring" OR "paid gig" OR "freelance task" remote')},
+    {"category": "Paid Gigs & Freelance", "platform": "Remote Work & Tasks", "url": build_gnews_rss('"looking to hire" OR "quick task" payment paypal OR crypto')},
+    # Giveaways & Cash Prizes
+    {"category": "Giveaways & Cash Prizes", "platform": "Global Giveaways", "url": build_gnews_rss('"giveaway" OR "sweepstakes" win cash prize enter')},
+    {"category": "Giveaways & Cash Prizes", "platform": "Contests & Rewards", "url": build_gnews_rss('"win a" OR "cash prize" contest free entry')},
+    # Free Trips & Travel Grants
+    {"category": "Free Trips & Travel Grants", "platform": "Travel Grants & Contests", "url": build_gnews_rss('"win a free trip" OR "all expenses paid trip" OR "travel grant"')},
+    {"category": "Free Trips & Travel Grants", "platform": "Funded Volunteering & Youth Programs", "url": build_gnews_rss('"fully funded" conference OR exchange program OR volunteer travel')},
 ]
 
 SEEN_FILE = "seen_urls.txt"
@@ -67,7 +67,9 @@ def fetch_recent_posts():
     recent_items = []
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=24)
-    headers = {"User-Agent": "python:CashAndWinsOpportunityScout:v2.1 (by /u/OpportunityHunterBot)"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    }
 
     for src in SOURCES:
         try:
@@ -77,7 +79,7 @@ def fetch_recent_posts():
                 continue
             feed = feedparser.parse(resp.content)
             print(f"Checked {src['platform']}: {len(feed.entries)} entries found.")
-            for entry in feed.entries[:10]:
+            for entry in feed.entries[:8]:
                 link = entry.get("link", "").strip()
                 if not link or link in seen:
                     continue
@@ -88,13 +90,15 @@ def fetch_recent_posts():
                     if pub_dt < cutoff:
                         continue
 
+                source_title = entry.get("source", {}).get("title", src["platform"])
                 recent_items.append({
                     "category": src["category"],
-                    "platform": src["platform"],
+                    "platform": source_title,
                     "title": entry.get("title", ""),
                     "summary": entry.get("summary", "")[:1000],
                     "link": link
                 })
+            time.sleep(1)
         except Exception as e:
             print(f"Error fetching {src['platform']}: {e}")
 
@@ -103,15 +107,16 @@ def fetch_recent_posts():
 def evaluate_opportunity(item):
     prompt = f"""
     You are an expert opportunity scout and fraud detector.
-    Analyze the following post:
+    Analyze the following web listing:
     - Category: {item['category']}
-    - Platform: {item['platform']}
+    - Source: {item['platform']}
     - Title: {item['title']}
     - Details: {item['summary']}
 
     Instructions:
-    1. Rate the legitimacy and value of this opportunity from 1 to 10. Reject any post that asks applicants to pay upfront fees, looks like spam/scam, or is a [For Hire] post where someone is offering their own services (only accept [Hiring] posts, real giveaways/prizes, or genuine free trip/grant opportunities).
-    2. If the score is 6 or higher, write a clear, engaging, and well-formatted post in English ready for a Telegram channel. Highlight the reward/payout, deadline (if mentioned), and exact action needed to apply. Use clean bullet points and emojis. Use only <b> or <i> HTML tags if formatting is needed; do not use <br> or unsupported HTML tags.
+    1. Determine if this is a genuine, actionable opportunity for a user to earn money, win a cash/physical prize, or apply for a free/funded trip or grant.
+    2. Rate its legitimacy and value from 1 to 10. Reject general news articles that are NOT actionable opportunities, past winner announcements that are already closed, scams, or anything requiring upfront payment.
+    3. If the score is 6 or higher, write a clear, engaging, and well-formatted post in English ready for a Telegram channel. Highlight the reward/prize, eligibility (if mentioned), and how to enter/apply. Use clean bullet points and emojis. Use only <b> or <i> HTML tags if formatting is needed; do not use <br> or unsupported HTML tags.
 
     Return the output strictly in this JSON format:
     {{
