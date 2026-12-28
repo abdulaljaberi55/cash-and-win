@@ -16,7 +16,6 @@ PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# Fallback list of models to bypass temporary 503 high-demand spikes
 MODELS_FALLBACK = [
     "gemini-3.5-flash-lite",
     "gemini-3.5-flash",
@@ -40,6 +39,14 @@ SOURCES = [
 
 SEEN_FILE = "seen_urls.txt"
 QUEUE_FILE = "pending_public.json"
+RULES_FILE = "rules.txt"
+
+def load_custom_rules():
+    if not os.path.exists(RULES_FILE):
+        return "No extra custom rules provided. Use standard quality filtering."
+    with open(RULES_FILE, "r", encoding="utf-8") as f:
+        rules = f.read().strip()
+        return rules if rules else "No extra custom rules provided."
 
 def load_seen_urls():
     if not os.path.exists(SEEN_FILE):
@@ -107,7 +114,7 @@ def fetch_recent_posts():
 
     return recent_items
 
-def evaluate_opportunity(item):
+def evaluate_opportunity(item, custom_rules):
     prompt = f"""
     You are an expert opportunity scout and fraud detector.
     Analyze the following web listing:
@@ -116,10 +123,13 @@ def evaluate_opportunity(item):
     - Title: {item['title']}
     - Details: {item['summary']}
 
+    STRICT CUSTOM RULES FROM CHANNEL OWNER (MUST FOLLOW):
+    {custom_rules}
+
     Instructions:
-    1. Determine if this is a genuine, actionable opportunity for a user to earn money, win a cash/physical prize, or apply for a free/funded trip or grant.
-    2. Rate its legitimacy and value from 1 to 10. Reject general news articles that are NOT actionable opportunities, past winner announcements that are already closed, scams, or anything requiring upfront payment.
-    3. If the score is 6 or higher, write a clear, engaging, and well-formatted post in English ready for a Telegram channel. Highlight the reward/prize, eligibility (if mentioned), and how to enter/apply. Use clean bullet points and emojis. Use only <b> or <i> HTML tags if formatting is needed; do not use <br> or unsupported HTML tags.
+    1. Apply the Channel Owner's Custom Rules strictly alongside standard fraud detection.
+    2. Rate the legitimacy and value of this opportunity from 1 to 10. Reject anything that violates the rules, asks for upfront fees, or is a closed past event.
+    3. If the score is 6 or higher, write a clear, engaging, and well-formatted post in English ready for a Telegram channel. Highlight the reward/prize, eligibility, and how to enter/apply. Use clean bullet points and emojis. Use only <b> or <i> HTML tags if formatting is needed; do not use <br> or unsupported HTML tags.
 
     Return the output strictly in this JSON format:
     {{
@@ -199,14 +209,15 @@ def run_agent():
     print("1. Checking delayed queue for Public channel...")
     process_public_queue()
 
-    print("2. Scanning for new opportunities with automatic model fallback...")
+    custom_rules = load_custom_rules()
+    print("2. Loaded custom rules from rules.txt. Scanning for new opportunities...")
     items = fetch_recent_posts()
     print(f"Found {len(items)} new posts to evaluate.")
 
     queue = load_queue()
 
     for item in items:
-        result = evaluate_opportunity(item)
+        result = evaluate_opportunity(item, custom_rules)
 
         if result.get("evaluated_ok"):
             save_seen_url(item["link"])
