@@ -43,6 +43,8 @@ jobs:
 
       - name: Save story state and 14-day queue
         run: |
+          [ -f story_state.json ] || echo '{"episode": 1, "used_titles": []}' > story_state.json
+          [ -f pending_public.json ] || echo '[]' > pending_public.json
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add -f story_state.json pending_public.json
