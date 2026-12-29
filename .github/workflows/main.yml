@@ -1,0 +1,49 @@
+name: Midnight Tales Horror Agent
+
+on:
+  # يسمح لك بتشغيل الوكيل يدوياً في أي وقت من تبويب Actions
+  workflow_dispatch:
+
+  # التشغيل التلقائي المرتبط بتوقيت الإمارات (UTC+4)
+  schedule:
+    # الساعة 10:00 مساءً بتوقيت الإمارات = 18:00 بتوقيت UTC
+    - cron: '0 18 * * *'
+    # الساعة 03:00 صباحاً بتوقيت الإمارات = 23:00 بتوقيت UTC
+    - cron: '0 23 * * *'
+
+# منح صلاحية الكتابة لحفظ رقم الحلقة وطابور الأسبوعين
+permissions:
+  contents: write
+
+jobs:
+  run-horror-agent:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install required libraries
+        run: |
+          pip install --upgrade pip
+          pip install google-genai requests
+
+      - name: Run Horror Story Agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          VIP_CHANNEL_ID: ${{ secrets.VIP_CHANNEL_ID }}
+          PUBLIC_CHANNEL_ID: ${{ secrets.PUBLIC_CHANNEL_ID }}
+        run: python horror_agent.py
+
+      - name: Save story state and 14-day queue
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add -f story_state.json pending_public.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update episode state & 14-day queue" && git push)
