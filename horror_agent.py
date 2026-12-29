@@ -16,8 +16,10 @@ PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 MODELS_FALLBACK = [
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
 ]
 
 STATE_FILE = "story_state.json"
@@ -118,30 +120,37 @@ def generate_bilingual_story(episode_num, used_titles, custom_rules):
     }}
     """
 
-    for model_name in MODELS_FALLBACK:
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    response_mime_type="application/json",
-                    temperature=0.85
+    for attempt in range(1, 4):
+        print(f"--- Generation Attempt {attempt}/3 ---")
+        for model_name in MODELS_FALLBACK:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json",
+                        temperature=0.85
+                    )
                 )
-            )
-            data = json.loads(response.text)
-            data["category"] = category
-            data["generated_ok"] = True
-            print(f"Bilingual two-part story generated using {model_name}")
-            return data
-        except Exception as e:
-            err_msg = str(e)
-            if "503" in err_msg or "UNAVAILABLE" in err_msg or "429" in err_msg:
-                print(f"Model {model_name} busy, switching...")
-                time.sleep(2)
-                continue
-            print(f"AI error on {model_name}: {e}")
-            break
+                data = json.loads(response.text)
+                data["category"] = category
+                data["generated_ok"] = True
+                print(f"SUCCESS! Story generated using {model_name} on attempt {attempt}")
+                return data
+            except Exception as e:
+                err_msg = str(e)
+                if any(code in err_msg for code in ["503", "UNAVAILABLE", "429", "404", "500"]):
+                    print(f"Model {model_name} busy/unavailable, switching to next model...")
+                    time.sleep(3)
+                    continue
+                print(f"Fatal AI error on {model_name}: {e}")
+                break
+
+        if attempt < 3:
+            wait_time = attempt * 10
+            print(f"All models busy. Waiting {wait_time} seconds before retry...")
+            time.sleep(wait_time)
 
     return {"generated_ok": False}
 
@@ -182,7 +191,6 @@ def process_delayed_part2():
             if not messages and "public_part2_msg" in item:
                 messages = [item["public_part2_msg"]]
 
-            # تجاهل أي سجلات قديمة لا تحتوي على قائمة رسائل صالحة
             if not messages or not isinstance(messages, list):
                 continue
 
