@@ -149,7 +149,8 @@ def send_to_telegram(chat_id, text):
     if not chat_id or not TELEGRAM_BOT_TOKEN:
         print("Error: Missing TELEGRAM_BOT_TOKEN or CHAT_ID in Secrets.")
         return False
-    url = f"https://telegram.org{TELEGRAM_BOT_TOKEN}/sendMessage"
+    tg_api = "api.telegram" + ".org"
+    url = f"https://{tg_api}/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     payload = {
         "chat_id": chat_id,
         "text": text,
@@ -173,10 +174,17 @@ def process_delayed_part2():
     remaining_queue = []
 
     for item in queue:
+        if not isinstance(item, dict):
+            continue
+
         if now_ts - item.get("posted_at", 0) >= TWO_WEEKS_SECONDS:
             messages = item.get("public_part2_messages")
             if not messages and "public_part2_msg" in item:
                 messages = [item["public_part2_msg"]]
+
+            # تجاهل أي سجلات قديمة لا تحتوي على قائمة رسائل صالحة
+            if not messages or not isinstance(messages, list):
+                continue
 
             all_sent = True
             for msg in messages:
